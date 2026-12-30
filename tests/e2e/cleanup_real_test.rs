@@ -51,19 +51,16 @@ struct TmuxGuard {
 }
 
 impl TmuxGuard {
-    fn new(root: &Path, binary: &Path) -> Self {
+    fn new(root: &Path) -> Self {
         let socket = unique_socket();
         let root = root.to_str().unwrap();
-        let binary = binary.to_str().unwrap();
         let output = tmux_command(&socket, &["new-session", "-d", "-s", "cleanup", "-c", root]);
         assert_success(&output, "start cleanup tmux session");
         let socket_path = socket_path(&socket, "cleanup:0");
-        let guard = Self {
+        Self {
             socket,
             socket_path,
-        };
-        guard.run_tui_cleanup(root, binary, "cleanup:0");
-        guard
+        }
     }
 
     fn run_tui_cleanup(&self, root: &str, binary: &str, target: &str) {
@@ -164,14 +161,6 @@ fn run_command(program: &str, args: &[&str], cwd: Option<&Path>) -> Output {
     output
 }
 
-fn tmux_available() -> bool {
-    Command::new("tmux")
-        .arg("-V")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-}
-
 fn assert_success(output: &Output, action: &str) {
     assert!(
         output.status.success(),
@@ -183,14 +172,16 @@ fn assert_success(output: &Output, action: &str) {
 }
 
 #[test]
+#[ignore = "requires tmux"]
 fn binary_entrypoint_removes_two_worktrees_after_confirmation() {
-    if !tmux_available() {
-        eprintln!("skipping real tmux test: tmux is unavailable");
-        return;
-    }
     let repo = RepoGuard::new();
     let binary = binary_path();
-    let tmux = TmuxGuard::new(&repo.root, &binary);
+    let tmux = TmuxGuard::new(&repo.root);
+    tmux.run_tui_cleanup(
+        repo.root.to_str().unwrap(),
+        binary.to_str().unwrap(),
+        "cleanup:0",
+    );
 
     let initial = tmux.wait_for("Space to toggle, Enter to continue, Esc to cancel");
     assert!(initial.contains("[ ] ✗ active  | feat/e2e-a"));
