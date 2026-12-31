@@ -36,7 +36,7 @@ impl WorktreeRuntime {
             use std::os::unix::process::CommandExt;
 
             let error = command.exec();
-            return Err(Error::new(format!("Failed to start shell: {error}")));
+            Err(Error::new(format!("Failed to start shell: {error}")))
         }
 
         #[cfg(not(unix))]
