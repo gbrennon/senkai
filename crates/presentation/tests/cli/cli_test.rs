@@ -1,5 +1,4 @@
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -322,6 +321,38 @@ mod tests {
     }
 
     #[test]
+    fn switching_to_existing_worktree_requests_a_tmux_window_with_fakes() {
+        let repository = tempfile::tempdir().unwrap();
+        let target = repository.path().join(".worktrees").join("feat-e2e-c");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir(repository.path().join(".git")).unwrap();
+        let _state = ProcessStateGuard::new(repository.path());
+        let terminal = FakeTmxTest::new(&repository.path().to_string_lossy());
+        let selected_window = Rc::clone(&terminal.selected_window);
+        let chooser = ChooseWorktree::new(
+            Rc::new(terminal),
+            Rc::new(FakeGitForChoose::existing_worktree(
+                &repository.path().to_string_lossy(),
+                &target.to_string_lossy(),
+                "feat/e2e-c",
+            )),
+            Rc::new(FakeSelector::new(vec![SelectionResult::Selected(0)])),
+            Rc::new(FakeLoading::new()),
+        );
+
+        chooser.run(Some("feat/e2e-c")).unwrap();
+
+        assert_eq!(
+            selected_window.borrow().as_ref().unwrap(),
+            &(
+                "feat/e2e-c".to_string(),
+                target.to_string_lossy().into_owned(),
+                "/bin/bash".to_string()
+            )
+        );
+    }
+
+    #[test]
     fn path_output_does_not_spawn_a_shell() {
         let repository = tempfile::tempdir().unwrap();
         let target = repository
@@ -347,44 +378,6 @@ mod tests {
         chooser.run_with_path_output(Some("feat-a")).unwrap();
 
         assert!(selected_window.borrow().is_none());
-    }
-
-    #[test]
-    fn switch_spawns_a_shell_in_the_worktree() {
-        let repository = tempfile::tempdir().unwrap();
-        let target = repository
-            .path()
-            .join(".worktrees")
-            .join("external-location");
-        let shell = repository.path().join("test-shell");
-        let shell_pwd = repository.path().join("shell-pwd");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::create_dir(repository.path().join(".git")).unwrap();
-        std::fs::write(
-            &shell,
-            format!("#!/bin/sh\npwd > '{}'\n", shell_pwd.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut terminal = FakeTmxTest::outside_tmux(&repository.path().to_string_lossy());
-        terminal.shell_cmd = shell.to_string_lossy().into_owned();
-        let chooser = ChooseWorktree::new(
-            Rc::new(terminal),
-            Rc::new(FakeGitForChoose::existing_worktree(
-                &repository.path().to_string_lossy(),
-                &target.to_string_lossy(),
-                "feat-a",
-            )),
-            Rc::new(FakeSelector::new(vec![SelectionResult::Selected(0)])),
-            Rc::new(FakeLoading::new()),
-        );
-
-        chooser.run(Some("feat-a")).unwrap();
-
-        assert_eq!(
-            std::fs::read_to_string(shell_pwd).unwrap().trim(),
-            target.to_string_lossy()
-        );
     }
 
     #[test]

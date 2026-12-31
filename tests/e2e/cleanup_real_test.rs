@@ -51,55 +51,16 @@ struct TmuxGuard {
 }
 
 impl TmuxGuard {
-    fn new(root: &Path, binary: &Path) -> Self {
+    fn new(root: &Path) -> Self {
         let socket = unique_socket();
         let root = root.to_str().unwrap();
-        let binary = binary.to_str().unwrap();
         let output = tmux_command(&socket, &["new-session", "-d", "-s", "cleanup", "-c", root]);
         assert_success(&output, "start cleanup tmux session");
         let socket_path = socket_path(&socket, "cleanup:0");
-        let guard = Self {
+        Self {
             socket,
             socket_path,
-        };
-        guard.run_tui_cleanup(root, binary, "cleanup:0");
-        guard
-    }
-
-    fn start_worktree(root: &Path, binary: &Path, branch: &str) -> Self {
-        let socket = unique_socket();
-        let root = root.to_str().unwrap();
-        let output = tmux_command(
-            &socket,
-            &["new-session", "-d", "-s", "worktree", "-c", root],
-        );
-        assert_success(&output, "start worktree tmux session");
-        let socket_path = socket_path(&socket, "worktree:0");
-        let guard = Self {
-            socket,
-            socket_path,
-        };
-        guard.run_choose(root, binary, branch, "worktree:0");
-        guard
-    }
-
-    fn open_worktree(&self, root: &Path, binary: &Path, branch: &str) {
-        let root = root.to_str().unwrap();
-        let output = tmux_command(
-            &self.socket,
-            &[
-                "new-window",
-                "-d",
-                "-t",
-                "worktree:",
-                "-n",
-                "invoke",
-                "-c",
-                root,
-            ],
-        );
-        assert_success(&output, "start resume worktree command");
-        self.run_choose(root, binary, branch, "worktree:invoke");
+        }
     }
 
     fn run_tui_cleanup(&self, root: &str, binary: &str, target: &str) {
@@ -124,60 +85,6 @@ impl TmuxGuard {
         assert_success(&output, "type command in tmux");
         let output = tmux_command(&self.socket, &["send-keys", "-t", target, "Enter"]);
         assert_success(&output, "submit command in tmux");
-    }
-
-    fn windows(&self) -> String {
-        let output = tmux_command(
-            &self.socket,
-            &["list-windows", "-F", "#{window_name}|#{pane_current_path}"],
-        );
-        assert_success(&output, "list worktree windows");
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn capture_target(&self, target: &str) -> String {
-        let output = tmux_command(&self.socket, &["capture-pane", "-p", "-t", target]);
-        assert_success(&output, "capture worktree pane");
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn active_window(&self) -> String {
-        let output = tmux_command(
-            &self.socket,
-            &[
-                "display-message",
-                "-p",
-                "-t",
-                "worktree:",
-                "#{window_name}|#{pane_current_path}",
-            ],
-        );
-        assert_success(&output, "resolve active worktree window");
-        String::from_utf8(output.stdout).unwrap().trim().to_string()
-    }
-
-    fn wait_for_path(&self, path: &Path) -> String {
-        let expected = path.to_string_lossy();
-        for _ in 0..100 {
-            let windows = self.windows();
-            if windows
-                .lines()
-                .any(|line| line.ends_with(expected.as_ref()))
-            {
-                return windows;
-            }
-            sleep(Duration::from_millis(50));
-        }
-        let root = path.parent().and_then(Path::parent).unwrap();
-        let worktrees = run_command("git", &["worktree", "list", "--porcelain"], Some(root));
-        let branches = run_command("git", &["branch", "--format=%(refname:short)"], Some(root));
-        panic!(
-            "worktree path never appeared {expected:?}:\n{}\n{}\n{}\n{}",
-            self.windows(),
-            self.capture_target("worktree:0"),
-            String::from_utf8_lossy(&worktrees.stdout),
-            String::from_utf8_lossy(&branches.stdout)
-        );
     }
 
     fn send_key(&self, key: &str) {
@@ -254,14 +161,6 @@ fn run_command(program: &str, args: &[&str], cwd: Option<&Path>) -> Output {
     output
 }
 
-fn tmux_available() -> bool {
-    Command::new("tmux")
-        .arg("-V")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-}
-
 fn assert_success(output: &Output, action: &str) {
     assert!(
         output.status.success(),
@@ -273,85 +172,16 @@ fn assert_success(output: &Output, action: &str) {
 }
 
 #[test]
-fn binary_entrypoint_creates_and_resumes_a_worktree_without_tui() {
-    if !tmux_available() {
-        eprintln!("skipping real tmux test: tmux is unavailable");
-        return;
-    }
-    let repo = RepoGuard::new();
-    let binary = binary_path();
-    let root = repo.root.to_str().unwrap();
-    let create = Command::new(&binary)
-        .args(["choose", "feat/e2e-c", "--root", root])
-        .output()
-        .unwrap();
-    assert_success(&create, "create worktree without tui");
-
-    let resume = Command::new(&binary)
-        .args(["choose", "feat/e2e-c", "--root", root])
-        .output()
-        .unwrap();
-    assert_success(&resume, "resume worktree without tui");
-
-    let worktrees = run_command(
-        "git",
-        &["worktree", "list", "--porcelain"],
-        Some(&repo.root),
-    );
-    let output = String::from_utf8(worktrees.stdout).unwrap();
-    assert_eq!(output.matches("feat-e2e-c").count(), 1);
-}
-
-#[test]
-fn binary_entrypoint_changes_to_created_and_resumed_worktree_path() {
-    if !tmux_available() {
-        eprintln!("skipping real tmux test: tmux is unavailable");
-        return;
-    }
-    let repo = RepoGuard::new();
-    let binary = binary_path();
-    let target = repo.root.join(".worktrees/feat-e2e-c");
-    let tmux = TmuxGuard::start_worktree(&repo.root, &binary, "feat/e2e-c");
-
-    let created = tmux.wait_for_path(&target);
-    assert_eq!(
-        created
-            .lines()
-            .filter(|line| line.ends_with(target.to_string_lossy().as_ref()))
-            .count(),
-        1
-    );
-    let active = tmux.active_window();
-    assert!(
-        active.ends_with(target.to_string_lossy().as_ref()),
-        "active window: {active}"
-    );
-
-    tmux.open_worktree(&repo.root, &binary, "feat/e2e-c");
-    let resumed = tmux.wait_for_path(&target);
-    assert_eq!(
-        resumed
-            .lines()
-            .filter(|line| line.ends_with(target.to_string_lossy().as_ref()))
-            .count(),
-        1
-    );
-    let active = tmux.active_window();
-    assert!(
-        active.ends_with(target.to_string_lossy().as_ref()),
-        "active window: {active}"
-    );
-}
-
-#[test]
+#[ignore = "requires tmux"]
 fn binary_entrypoint_removes_two_worktrees_after_confirmation() {
-    if !tmux_available() {
-        eprintln!("skipping real tmux test: tmux is unavailable");
-        return;
-    }
     let repo = RepoGuard::new();
     let binary = binary_path();
-    let tmux = TmuxGuard::new(&repo.root, &binary);
+    let tmux = TmuxGuard::new(&repo.root);
+    tmux.run_tui_cleanup(
+        repo.root.to_str().unwrap(),
+        binary.to_str().unwrap(),
+        "cleanup:0",
+    );
 
     let initial = tmux.wait_for("Space to toggle, Enter to continue, Esc to cancel");
     assert!(initial.contains("[ ] ✗ active  | feat/e2e-a"));

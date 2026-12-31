@@ -101,10 +101,11 @@ Ratatui interface.
 Running `sk` without arguments, or with `-h` or `--help`, prints the CLI usage.
 
 Outside tmux, plain `sk switch <name>` creates or resolves the worktree, then
-starts an interactive shell in that worktree. When the child shell exits, the
-original shell remains in its original directory. The shell comes from `$SHELL`,
-falling back to `/bin/sh`. Inside tmux, the command opens or resumes a
-`wt-<branch>` window at the worktree.
+replaces the `sk` process with an interactive shell in that worktree. When the
+replacement shell exits, the original shell remains in its original directory.
+The shell comes from the configured login shell, falling back to `$SHELL` and
+then `/bin/bash`. Inside tmux, the command opens or resumes a `wt-<branch>`
+window at the worktree.
 
 For scripts or shell integrations that need the path without starting a shell or
 opening a tmux window, use `--print-path`:
